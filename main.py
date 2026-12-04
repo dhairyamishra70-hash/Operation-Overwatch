@@ -524,7 +524,7 @@ INTERMISSION_TIME = 4.0
 
 ENEMY_TYPES = {
     "Shadows": {
-        "health": 35, "speed": 65, "damage": 15, "reward": 5,
+        "health": 35, "speed": 95, "damage": 15, "reward": 5,
         "radius": 20, "color": (162, 168, 178)
     },
     "Konni": {
@@ -532,7 +532,7 @@ ENEMY_TYPES = {
         "radius": 18, "color": (205, 138, 68)
     },
     "Kortac": {
-        "health": 105, "speed": 49, "damage": 35, "reward": 18,
+        "health": 105, "speed": 69, "damage": 35, "reward": 18,
         "radius": 28, "color": (82, 76, 86)
     }
 }

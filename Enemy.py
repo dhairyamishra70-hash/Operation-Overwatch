@@ -1,82 +1,53 @@
-#  Enemy 
+import pygame
+import math
+import os
+import sys
 
-def __init__(self, kind, wave):
-    stats = ENEMY_TYPES[kind]
-    scale = 1 + 0.25  * (wave - 1)
-    self.kind = kind
-    self.x = -20
-    self.y = random.randint(HUD_HEIGHT + 30, HEIGHT - FOOTER_HEIGHT - 30 )
-    self.max_health = stats["health"] * scale
-    self.health = self.max_health
-    self.speed = stats["Speed"]
-    self.damage = stats["Damage"]
-    self.reward = stats["Reward"]
-    self.radius = stats["Radius"]
-    self.color = stats["color"]
 
-def update (self, dt, base):
+class Enemy:
+    def __init__(self, kind, wave, game_map, sprite_frames):
+        stats = ENEMY_TYPES[kind]
+        scale_factor = 1 + 0.20 * (wave - 1)
+        self.kind = kind
+        self.frames = sprite_frames
+        self.lane = game_map.pick_lane(wave)
+        self.x = -36.0
+        self.radius = stats["radius"]
+        self.foot_y = game_map.get_lane_y(self.lane, self.x)
+        self.y = self.foot_y - self.radius - 14
+        self.max_health = stats["health"] * scale_factor
+        self.health = self.max_health
+        self.speed = stats["speed"] * (1 + 0.025 * (wave - 1))
+        self.damage = stats["damage"] + max(0, wave - 1)
+        self.reward = stats["reward"] + wave
+        self.anim = random.uniform(0, 6.28)
 
-    """Moving to the base"""
-    dx = base.center[0]- self.x
-    dy = base.center[1]- self.y
-    dist = math.hypot(dx, dy)
-    if dist > 0:
-        step = self.speed * dt
-        self.x += dx / dist * step
-        self.y += dy / dist * step
-
+    def update(self, dt, base, game_map):
+        target_x = base.rect.left
+        if self.x < target_x:
+            self.x = min(target_x, self.x + self.speed * dt)
+            self.foot_y = game_map.get_lane_y(self.lane, self.x)
+            self.y = self.foot_y - self.radius - 14
+            self.anim += dt * (self.speed / 18.0)
 
     def reached_base(self, base):
-
-        # Collision at base
-
-        return base.rect.inflate(self.radius * 2,  self.radius * 2).collidepoint(self.x, self.y)
+        return self.x >= base.rect.left - self.radius
 
     def is_dead(self):
         return self.health <= 0
 
-    def draw(self, screen):
-        pygame.draw.circle(screen, self.color, ((int(self.x), self.y)), self.radius)
-        pygame.draw.circle(screen, BLACK, (int(self.x), int(self.y),), self.radius, 2)
+    def draw(self, surface):
+        frame = self.frames[int(self.anim) % len(self.frames)]
+        rect = frame.get_rect(midbottom=(int(self.x), int(self.foot_y) + 2))
+        surface.blit(frame, rect)
 
-        #  health bar
+        if self.health < self.max_health:
+            bw = self.radius * 2 + 8
+            bar = pygame.Rect(int(self.x) - bw // 2, rect.top - 8, bw, 5)
+            pygame.draw.rect(surface, (20, 18, 22), bar)
+            fill = bar.copy()
+            fill.width = max(0, int(bw * self.health / self.max_health))
+            pygame.draw.rect(surface, GREEN if self.health > self.max_health * 0.4 else RED, fill)
+            pygame.draw.rect(surface, HUD_BRONZE, bar, 1)
 
-        w = self.radius * 2
-        bar = pygame.Rect(int(self.x) - self.radius, int(self.y) - self.radius - 7, w, 4)
-        pygame.draw.rect(screen, GREY, bar)
-        bar.width = max(0, int(w*self.health / self.max_health))
-        pygame.draw.rect(screen, GREEN, bar)
 
-
-        # Arrow 
-        class Arrow:
-            SPEED = 450
-
-            def __init__(self, x, y,target,damage):
-                self.x = x
-                self.y = y
-                self.target = target
-                self.damage = damage
-                self.alive = True
-
-            def update(self, dt):
-
-                if self.target_is_dead():
-                    self.alive = False
-                    return
-
-                dx = self.target.x - self.x
-                dy = self.target.y - self.y
-                dist = math.hypot(dx, dy)
-                step = self.SPEED * dt
-
-                if dist <= step + self.target.radius:
-                    self.target.health -= self.damage
-                    self.alive = False
-
-                else:
-                    self.x += dx/dist*step
-                    self.y += dy / dist*step
-
-            def draw(self, screen):
-                pygame.draw.circle(screen, WHITE, (int(self.x), int(self.y)),  3)
