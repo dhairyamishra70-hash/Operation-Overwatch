@@ -105,94 +105,83 @@ def make_glyphs(font, levels, dark, bright):
 
 class Eye:
     def __init__(self):
-        self.cell = 12
+        self.cell = 12                    # each character gets a 12x12 square
         self.cols = width // self.cell
         self.rows = height // self.cell
-        self.cx = self.cols / 2
+        self.cx = self.cols / 2           # middle of the eye
         self.cy = self.rows / 2
         self.eye_w = 40
         self.eye_h = 17
 
+        # dark -> bright, a few characters per level so it shimmers
         levels = [" ", ".,'", ":;", "-=~", "+*", "xX", "#%", "&8", "@W"]
         font = pygame.font.SysFont("couriernew", self.cell + 2, bold=True)
 
+        # three color sets: copper (skin), silver (white of eye), amber (iris)
         copper = make_glyphs(font, levels, (40, 22, 12), (190, 100, 45))
         silver_set = make_glyphs(font, levels, (45, 50, 58), (228, 232, 236))
         amber = make_glyphs(font, levels, (55, 26, 12), (238, 140, 52))
         self.sets = [copper, silver_set, amber]
 
-        self.noise = [
-            [random.random() for _ in range(self.cols)]
-            for _ in range(self.rows)
-        ]
+        # every square gets its own random number
+        self.noise = []
+        for y in range(self.rows):
+            row = []
+            for x in range(self.cols):
+                row.append(random.random())
+            self.noise.append(row)
+
         self.iris_x = self.cx
         self.iris_y = self.cy
 
-        self.glow_radius = 180
-        self.glow_surface = pygame.Surface(
-            (self.glow_radius * 2, self.glow_radius * 2), pygame.SRCALPHA
-        )
-        for r in range(self.glow_radius, 0, -4):
-            alpha = int(40 * (1 - r / self.glow_radius))
-            pygame.draw.circle(
-                self.glow_surface,
-                (255, 120, 40, alpha),
-                (self.glow_radius, self.glow_radius),
-                r,
-            )
-
     def update(self, offset_x, offset_y, speed=0.1):
+        # offset = how many squares away from the middle the iris wants to go
         want_x = self.cx + max(-14, min(14, offset_x))
         want_y = self.cy + max(-5, min(5, offset_y))
 
+        # it glides there instead of jumping (bigger speed = faster glide)
         self.iris_x += (want_x - self.iris_x) * speed
         self.iris_y += (want_y - self.iris_y) * speed
 
     def look(self, x, y, t, n):
+        # gives back (how bright 0-1, which color set) for one square
         dx = (x - self.cx) / self.eye_w
         dy = (y - self.cy) / self.eye_h
 
-        eye_curve = math.sqrt(max(0.0, 1 - dx * dx))
-
-        if abs(dx) > 1 or abs(dy) > eye_curve:
+        # outside the eye
+        if abs(dx) > 1 or abs(dy) > 1 - dx * dx:
             value = 0.28 + (n - 0.5) * 0.16
-            return value, 1
+            if y < self.cy + 6:
+                return value, 1           # silver on top
+            return value, 0               # copper at the bottom
 
-        if abs(dy) > eye_curve * 0.82:
-            return 0.98, 1
+        # eyelid line
+        if abs(dy) > 0.85 * (1 - dx * dx):
+            return 0.95, 1
 
         dist = math.hypot(x - self.iris_x, y - self.iris_y)
-
         if dist < 4:
-            return 0.0, 2
-
+            return 0.0, 2                 # pupil
         if dist < 5.5:
-            return 0.25, 2
-
+            return 0.25, 2                # dark ring around the pupil
         if dist < 11:
             angle = math.atan2(y - self.iris_y, x - self.iris_x)
             return 0.55 + 0.35 * abs(math.sin(angle * 8 + t)), 2
-
-        return 0.55 + (n - 0.5) * 0.2, 1
+        return 0.55 + (n - 0.5) * 0.2, 1  # white of the eye
 
     def draw(self, surface):
-        t = pygame.time.get_ticks() / 1000.0
-
-        surface.blit(
-            self.glow_surface,
-            (
-                int(self.iris_x * self.cell - self.glow_radius),
-                int(self.iris_y * self.cell - self.glow_radius),
-            ),
-        )
+        t = pygame.time.get_ticks() / 1000
 
         for y in range(self.rows):
             for x in range(self.cols):
                 n = self.noise[y][x]
                 value, which = self.look(x, y, t, n)
-                level = max(0, min(8, int(value * 8.99)))
+
+                level = int(value * 8.99)
+                level = max(0, min(8, level))
                 if level == 0:
-                    continue
+                    continue              # blank square, nothing to draw
+
                 choices = self.sets[which][level]
                 pick = int(n * 100 + t * 4) % len(choices)
                 surface.blit(choices[pick], (x * self.cell, y * self.cell))
