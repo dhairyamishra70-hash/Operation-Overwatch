@@ -3,12 +3,9 @@ import pygame
 import math
 import random
 import sys
-
+from array import array
+pygame.mixer.pre_init(22050, -16, 1, 512)
 pygame.init()
-try:
-    pygame.mixer.init()
-except pygame.error:
-    pass
 
 # Game resolution
 width = 1920
@@ -23,29 +20,6 @@ cream = (244, 236, 218)
 silver = (214, 220, 226)
 
 ASSETS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
-
-
-def try_load_sound(filename):
-    """Loads an optional audio file from assets/ if present; returns None otherwise."""
-    if not pygame.mixer.get_init():
-        return None
-    path = os.path.join(ASSETS_DIR, filename)
-    if not os.path.exists(path):
-        return None
-    try:
-        return pygame.mixer.Sound(path)
-    except pygame.error:
-        return None
-
-
-def play_sound(sound):
-    if sound is not None:
-        sound.play()
-
-
-click_sound = try_load_sound("click.mp3")
-arrow_sound = try_load_sound("arrow.mp3")
-explosion_sound = try_load_sound("explosion.mp3")
 
 
 def make_radial_glow(radius, color, power=2.4):
@@ -88,6 +62,62 @@ def try_load_image(filename, size=None, alpha=True):
 
 
 # ------------------------------------------------------------
+# SOUND (generated in code, so no audio files are needed)
+# ------------------------------------------------------------
+
+SOUNDS = {}
+
+
+def make_sound(seconds, wave_at, volume=0.5, fade=True):
+    """Builds a sound from wave_at(t, p), where p runs from 0 to 1."""
+    rate, _, channels = pygame.mixer.get_init()
+    total = int(rate * seconds)
+    data = array("h")
+    for i in range(total):
+        p = i / total
+        envelope = min(1.0, p * 25) * (1 - p) if fade else 1.0
+        value = max(-1.0, min(1.0, wave_at(i / rate, p))) * envelope * volume
+        data.extend([int(value * 32767)] * channels)
+    return pygame.mixer.Sound(buffer=data.tobytes())
+
+
+def load_sounds():
+    if not pygame.mixer.get_init() or pygame.mixer.get_init()[1] != -16:
+        return
+    pygame.mixer.set_num_channels(24)
+    tau = math.tau
+    noise = lambda: random.uniform(-1, 1)
+
+    SOUNDS["arrow"] = make_sound(0.12, lambda t, p: 0.6 * math.sin(tau * (420 - 900 * t) * t) + 0.3 * noise(), 0.18)
+    SOUNDS["horn"] = make_sound(1.4, lambda t, p: math.sin(tau * 110 * t) + 0.5 * math.sin(tau * 165 * t)
+                                + 0.3 * math.sin(tau * 221 * t), 0.35)
+    SOUNDS["roar"] = make_sound(1.8, lambda t, p: (math.sin(tau * (85 - 20 * t) * t) + 0.7 * noise())
+                                * (0.7 + 0.3 * math.sin(tau * 23 * t)), 0.7)
+    SOUNDS["thud"] = make_sound(0.3, lambda t, p: math.sin(tau * (90 - 120 * t) * t) + 0.3 * noise(), 0.5)
+    SOUNDS["scream"] = make_sound(0.6, lambda t, p: math.sin(tau * (700 - 380 * t) * t
+                                  + 4 * math.sin(tau * 11 * t)), 0.3)
+    SOUNDS["collapse"] = make_sound(3.0, lambda t, p: 0.8 * noise() * (0.6 + 0.4 * math.sin(tau * 7 * t))
+                                    + math.sin(tau * 42 * t), 0.8)
+    SOUNDS["volley"] = make_sound(0.9, lambda t, p: math.sin(tau * (300 + 500 * t) * t) + 0.4 * noise(), 0.35)
+    SOUNDS["howl"] = make_sound(2.6, lambda t, p: math.sin(tau * 330 * t + 70 * math.sin(math.pi * p)
+                                + 3 * math.sin(tau * 5 * t)), 0.18)
+    SOUNDS["screech"] = make_sound(0.35, lambda t, p: math.sin(tau * 2400 * t + 9 * math.sin(tau * 38 * t)), 0.12)
+    # Low, uneasy drone that loops forever (whole cycles, so no click)
+    SOUNDS["drone"] = make_sound(4.0, lambda t, p: 0.5 * math.sin(tau * 55 * t) + 0.3 * math.sin(tau * 58.25 * t)
+                                 + 0.2 * math.sin(tau * 82.5 * t) * math.sin(tau * 0.25 * t), 0.25, fade=False)
+
+
+def play_sound(name):
+    if name in SOUNDS:
+        SOUNDS[name].play()
+
+
+load_sounds()
+if "drone" in SOUNDS:
+    SOUNDS["drone"].play(-1)
+
+
+# ------------------------------------------------------------
 # THE EYE (FIRST PAGE)
 # ------------------------------------------------------------
 
@@ -105,83 +135,67 @@ def make_glyphs(font, levels, dark, bright):
 
 class Eye:
     def __init__(self):
-        self.cell = 12                    # each character gets a 12x12 square
+        self.cell = 12
         self.cols = width // self.cell
         self.rows = height // self.cell
-        self.cx = self.cols / 2           # middle of the eye
+        self.cx = self.cols / 2
         self.cy = self.rows / 2
         self.eye_w = 40
         self.eye_h = 17
 
-        # dark -> bright, a few characters per level so it shimmers
         levels = [" ", ".,'", ":;", "-=~", "+*", "xX", "#%", "&8", "@W"]
         font = pygame.font.SysFont("couriernew", self.cell + 2, bold=True)
 
-        # three color sets: copper (skin), silver (white of eye), amber (iris)
         copper = make_glyphs(font, levels, (40, 22, 12), (190, 100, 45))
         silver_set = make_glyphs(font, levels, (45, 50, 58), (228, 232, 236))
         amber = make_glyphs(font, levels, (55, 26, 12), (238, 140, 52))
         self.sets = [copper, silver_set, amber]
 
-        # every square gets its own random number
-        self.noise = []
-        for y in range(self.rows):
-            row = []
-            for x in range(self.cols):
-                row.append(random.random())
-            self.noise.append(row)
-
+        self.noise = [
+            [random.random() for _ in range(self.cols)]
+            for _ in range(self.rows)
+        ]
         self.iris_x = self.cx
         self.iris_y = self.cy
 
     def update(self, offset_x, offset_y, speed=0.1):
-        # offset = how many squares away from the middle the iris wants to go
         want_x = self.cx + max(-14, min(14, offset_x))
         want_y = self.cy + max(-5, min(5, offset_y))
-
-        # it glides there instead of jumping (bigger speed = faster glide)
         self.iris_x += (want_x - self.iris_x) * speed
         self.iris_y += (want_y - self.iris_y) * speed
 
     def look(self, x, y, t, n):
-        # gives back (how bright 0-1, which color set) for one square
         dx = (x - self.cx) / self.eye_w
         dy = (y - self.cy) / self.eye_h
 
-        # outside the eye
         if abs(dx) > 1 or abs(dy) > 1 - dx * dx:
             value = 0.28 + (n - 0.5) * 0.16
             if y < self.cy + 6:
-                return value, 1           # silver on top
-            return value, 0               # copper at the bottom
+                return value, 1
+            return value, 0
 
-        # eyelid line
         if abs(dy) > 0.85 * (1 - dx * dx):
             return 0.95, 1
 
         dist = math.hypot(x - self.iris_x, y - self.iris_y)
         if dist < 4:
-            return 0.0, 2                 # pupil
+            return 0.0, 2
         if dist < 5.5:
-            return 0.25, 2                # dark ring around the pupil
+            return 0.25, 2
         if dist < 11:
             angle = math.atan2(y - self.iris_y, x - self.iris_x)
             return 0.55 + 0.35 * abs(math.sin(angle * 8 + t)), 2
-        return 0.55 + (n - 0.5) * 0.2, 1  # white of the eye
+        return 0.55 + (n - 0.5) * 0.2, 1
 
     def draw(self, surface):
         t = pygame.time.get_ticks() / 1000
-
         for y in range(self.rows):
             for x in range(self.cols):
                 n = self.noise[y][x]
                 value, which = self.look(x, y, t, n)
-
-                level = int(value * 8.99)
-                level = max(0, min(8, level))
+                level = max(0, min(8, int(value * 8.99)))
                 if level == 0:
-                    continue              # blank square, nothing to draw
-
+                    continue
                 choices = self.sets[which][level]
                 pick = int(n * 100 + t * 4) % len(choices)
                 surface.blit(choices[pick], (x * self.cell, y * self.cell))
@@ -278,7 +292,7 @@ def make_scenery():
 scenery = make_scenery()
 
 stars = [
-    [random.randint(1, low_w - 2), random.randint(1, int(low_h * 0.36)),
+    [random.randint(0, low_w - 2), random.randint(1, int(low_h * 0.36)),
      random.uniform(0, 6.28), i % 9 == 0]
     for i in range(120)
 ]
@@ -386,6 +400,63 @@ embers = [
 ]
 
 
+class Bat:
+    """A small flapping bat that flies across the night sky."""
+
+    def __init__(self):
+        self.reset()
+        self.x = random.uniform(0, width)
+
+    def reset(self):
+        self.direction = random.choice((-1, 1))
+        self.x = -60.0 if self.direction == 1 else width + 60.0
+        self.y = random.uniform(100, 460)
+        self.speed = random.uniform(90, 190)
+        self.size = random.uniform(11, 22)
+        self.phase = random.uniform(0, 6.28)
+
+    def update(self, dt):
+        self.x += self.speed * self.direction * dt
+        if self.x < -70 or self.x > width + 70:
+            self.reset()
+
+    def draw(self, surface, t):
+        s = self.size
+        x = self.x
+        y = self.y + math.sin(t * 2.5 + self.phase) * 18
+        flap = math.sin(t * 13 + self.phase) * s * 0.8
+
+        for side in (-1, 1):
+            wing = [
+                (x, y - s * 0.2),
+                (x + side * s * 0.9, y - s * 0.4 - flap * 0.6),
+                (x + side * s * 2.1, y - flap),
+                (x + side * s * 1.5, y + s * 0.1 - flap * 0.5),
+                (x + side * s * 1.1, y + s * 0.5 - flap * 0.4),
+                (x + side * s * 0.7, y + s * 0.2 - flap * 0.2),
+                (x, y + s * 0.4),
+            ]
+            pygame.draw.polygon(surface, (8, 8, 14), wing)
+            pygame.draw.aalines(surface, (96, 108, 140), False, wing)
+
+        pygame.draw.ellipse(surface, (8, 8, 14), (x - s * 0.3, y - s * 0.4, s * 0.6, s * 0.9))
+        for side in (-1, 1):
+            pygame.draw.polygon(surface, (8, 8, 14), [
+                (x + side * s * 0.08, y - s * 0.3),
+                (x + side * s * 0.32, y - s * 0.7),
+                (x + side * s * 0.34, y - s * 0.2),
+            ])
+
+
+bats = [Bat() for _ in range(10)]
+
+
+def draw_bats(surface, t, dt):
+    for bat in bats:
+        bat.update(dt)
+        bat.draw(surface, t)
+
+
 def draw_menu_background(t, dt):
     low_surface.blit(scenery, (0, 0))
     draw_sky_extras(low_surface, t)
@@ -399,6 +470,7 @@ def draw_menu_background(t, dt):
     glow = pygame.transform.smoothscale(tiny, (width, height))
     glow.fill((110, 110, 110), special_flags=pygame.BLEND_RGB_MULT)
     screen.blit(glow, (0, 0), special_flags=pygame.BLEND_RGB_ADD)
+    draw_bats(screen, t, dt)
 
     for p in embers:
         p[1] -= p[2] * dt
@@ -510,22 +582,46 @@ MAX_ARCHER_LEVEL = 5
 KILLSTREAK_NEEDED = 10
 VOLLEY_DAMAGE = 80
 INTERMISSION_TIME = 4.0
+BOSS_WAVES = {5}
+BOSS_WARNING_TIME = 4.0
 
 ENEMY_TYPES = {
+    "Titan": {
+        "health": 600,
+        "speed": 24,
+        "damage": 60,
+        "reward": 150,
+        "radius": 46,
+        "color": (52, 44, 56)
+    },
+
     "Shadows": {
-        "health": 35, "speed": 95, "damage": 15, "reward": 5,
-        "radius": 20, "color": (162, 168, 178)
+        "health": 35,
+        "speed": 65,
+        "damage": 15,
+        "reward": 5,
+        "radius": 20,
+        "color": (162, 168, 178)
     },
+
     "Konni": {
-        "health": 28, "speed": 115, "damage": 25, "reward": 8,
-        "radius": 18, "color": (205, 138, 68)
+        "health": 28,
+        "speed": 115,
+        "damage": 25,
+        "reward": 8,
+        "radius": 18,
+        "color": (205, 138, 68)
     },
+
     "Kortac": {
-        "health": 105, "speed": 69, "damage": 35, "reward": 18,
-        "radius": 28, "color": (82, 76, 86)
+        "health": 105,
+        "speed": 34,
+        "damage": 35,
+        "reward": 18,
+        "radius": 28,
+        "color": (82, 76, 86)
     }
 }
-
 
 def distance(x1, y1, x2, y2):
     return math.hypot(x2 - x1, y2 - y1)
@@ -629,6 +725,48 @@ def make_archer_sprites():
         sprites[lvl] = (left_img, right_img)
     return sprites
 
+def make_titan_sprites():
+    custom = try_load_image("titan.png", (132, 142))
+    if custom is not None:
+        return [custom, custom]
+    frames = []
+    for step in (0, 1):
+        s = pygame.Surface((136, 144), pygame.SRCALPHA)
+        ink = (8, 6, 10)
+        iron = (52, 44, 56)
+        hi = (112, 96, 120)
+        ember = (255, 110, 40)
+
+        pygame.draw.ellipse(s, (0, 0, 0, 140), (20, 130, 96, 12))
+
+        # Stomping legs
+        for x in ((42, 90) if step == 0 else (52, 80)):
+            pygame.draw.rect(s, iron, (x - 14, 94, 28, 40), border_radius=5)
+            pygame.draw.rect(s, ink, (x - 14, 94, 28, 40), 3, border_radius=5)
+
+        # Torso, pauldrons, glowing core
+        pygame.draw.rect(s, iron, (24, 42, 88, 60), border_radius=12)
+        pygame.draw.ellipse(s, hi, (10, 36, 40, 30))
+        pygame.draw.ellipse(s, hi, (86, 36, 40, 30))
+        pygame.draw.rect(s, ink, (24, 42, 88, 60), 3, border_radius=12)
+        pygame.draw.circle(s, (120, 40, 20), (68, 72), 13)
+        pygame.draw.circle(s, ember, (68, 72), 8)
+
+        # Horned head with burning eyes
+        pygame.draw.rect(s, iron, (50, 8, 36, 36), border_radius=6)
+        pygame.draw.polygon(s, (226, 214, 188), [(52, 16), (36, 0), (58, 8)])
+        pygame.draw.polygon(s, (226, 214, 188), [(84, 16), (100, 0), (78, 8)])
+        pygame.draw.rect(s, ink, (50, 8, 36, 36), 2, border_radius=6)
+        pygame.draw.circle(s, ember, (60, 24), 4)
+        pygame.draw.circle(s, ember, (76, 24), 4)
+
+        # Giant spiked club
+        cy = 56 if step == 0 else 80
+        pygame.draw.line(s, (88, 62, 42), (106, 70), (128, cy), 10)
+        pygame.draw.circle(s, hi, (128, cy), 14)
+        pygame.draw.circle(s, ink, (128, cy), 14, 3)
+        frames.append(s)
+    return frames
 
 def make_enemy_sprites():
     """High-res animated medieval enemies (auto-loads assets/shadows.png, konni.png, kortac.png if present)."""
@@ -682,6 +820,8 @@ def make_enemy_sprites():
 
             frames.append(s)
         out["Shadows"] = frames
+
+    out["Titan"] = make_titan_sprites()
 
     # 2. Konni: Fast horned-helm raider in bronze armor
     custom_k = try_load_image("konni.png", (68, 72))
@@ -846,8 +986,8 @@ class MoonlitRidgeMap:
             rad: make_radial_glow(rad, (115, 48, 12), power=2.6)
             for rad in {f[3] for f in self.flames}
         }
-        self.smoke_puff_img = make_soft_puff(58, (28, 30, 38), max_alpha=46)
-        self.mist_puff_img = make_soft_puff(150, (38, 58, 96), max_alpha=32)
+        self.smoke_puff_img = make_soft_puff(58, (28, 30, 38), max_alpha=24)
+        self.mist_puff_img = make_soft_puff(150, (38, 58, 96), max_alpha=16)
 
         self.smoke_puffs = [
             [random.uniform(10, 440), random.uniform(140, 520),
@@ -934,47 +1074,46 @@ class MoonlitRidgeMap:
         surf = pygame.Surface((width, height))
         for y in range(height):
             a = min(1.0, y / (height * 0.85))
-            r = int(7 + 19 * a)
-            g = int(12 + 28 * a)
-            b = int(26 + 48 * a)
+            r = int(6 + 16 * a)
+            g = int(10 + 26 * a)
+            b = int(24 + 52 * a)
             pygame.draw.line(surf, (r, g, b), (0, y), (width, y))
 
-        # Subtle warm siege horizon glow on the far left
-        left_glow = make_radial_glow(420, (75, 28, 10), power=2.2)
-        surf.blit(left_glow, (-120, 140), special_flags=pygame.BLEND_RGB_ADD)
+        # Faint warm siege glow, low on the left horizon only
+        left_glow = make_radial_glow(340, (50, 20, 8), power=2.6)
+        surf.blit(left_glow, (-170, 250), special_flags=pygame.BLEND_RGB_ADD)
 
-        # Smooth atmospheric full moon at (1314, 204)
+        # Moon + soft halo
         mx, my, rad = 1314, 204, 88
-        moon_halo = make_radial_glow(220, (82, 114, 165), power=2.3)
-        surf.blit(moon_halo, (mx - 220, my - 220), special_flags=pygame.BLEND_RGB_ADD)
+        moon_halo = make_radial_glow(240, (60, 86, 130), power=2.6)
+        surf.blit(moon_halo, (mx - 240, my - 240), special_flags=pygame.BLEND_RGB_ADD)
 
-        # Render moon craters on a mini surface then smoothscale for painterly soft shading
         m_small = pygame.Surface((64, 64), pygame.SRCALPHA)
-        pygame.draw.circle(m_small, (220, 232, 248), (32, 32), 30)
-        pygame.draw.circle(m_small, (244, 249, 255), (34, 30), 27)
+        pygame.draw.circle(m_small, (222, 233, 248), (32, 32), 30)
         for dx, dy, cr, col in (
-            (-9, -8, 10, (172, 190, 218)), (-12, 4, 8, (158, 178, 210)),
-            (-4, -14, 7, (184, 200, 224)), (8, -6, 9, (178, 196, 222)),
-            (12, 6, 7, (164, 184, 214)), (-2, 10, 6, (190, 204, 226)),
-            (-14, -2, 5, (148, 168, 200)), (4, 14, 5, (172, 190, 216)),
+            (-9, -8, 8, (186, 201, 224)), (-12, 4, 6, (176, 193, 218)),
+            (8, -6, 7, (190, 205, 226)), (12, 6, 5, (180, 197, 220)),
+            (-2, 10, 5, (194, 208, 228)),
         ):
-            pygame.draw.circle(m_small, (*col, 190), (32 + dx, 32 + dy), cr)
-        moon_hi = pygame.transform.smoothscale(m_small, (rad * 2, rad * 2))
-        surf.blit(moon_hi, (mx - rad, my - rad))
+            pygame.draw.circle(m_small, (*col, 150), (32 + dx, 32 + dy), cr)
+        surf.blit(pygame.transform.smoothscale(m_small, (rad * 2, rad * 2)),
+                  (mx - rad, my - rad))
 
-        # Soft blurred night clouds (painted look via 6x smoothscale)
-        cl = pygame.Surface((320, 180), pygame.SRCALPHA)
-        banks = [
-            (42, 44, 42, 12), (82, 38, 36, 10), (118, 43, 28, 8),
-            (158, 58, 34, 7), (198, 46, 30, 7), (246, 44, 40, 10),
-            (282, 39, 36, 9), (304, 48, 38, 10),
-        ]
-        for cx, cy, rx, ry in banks:
-            pygame.draw.ellipse(cl, (12, 18, 34, 160), (cx - rx, cy - ry, rx * 2, ry * 2))
-            pygame.draw.ellipse(cl, (26, 38, 66, 125), (cx - rx + 4, cy - ry + 1, rx * 2 - 8, ry + 3))
-            if cx > 175:
-                pygame.draw.arc(cl, (124, 152, 196, 130),
-                                (cx - rx + 4, cy - ry, rx * 2 - 8, ry * 2 - 2), 0.25, 2.85, 2)
+        # Thin, soft, drifting wisps (many small flat puffs, NOT big banks)
+        rng = random.Random(7)
+        k = 6
+        cl = pygame.Surface((width // k, height // k), pygame.SRCALPHA)
+        for _ in range(55):
+            px = rng.randint(0, width)
+            py = rng.randint(70, 380)
+            rx = rng.randint(10, 26)
+            ry = rng.randint(2, 4)
+            d = math.hypot(px - mx, py - my)
+            lit = max(0.0, 1.0 - d / 520)          # brighter near the moon
+            col = (int(24 + 70 * lit), int(34 + 80 * lit), int(60 + 90 * lit))
+            alpha = rng.randint(22, 48)
+            pygame.draw.ellipse(cl, (*col, alpha),
+                                (px // k - rx, py // k - ry, rx * 2, ry * 2))
         surf.blit(pygame.transform.smoothscale(cl, (width, height)), (0, 0))
 
         return surf
@@ -1257,7 +1396,7 @@ class MoonlitRidgeMap:
         return surf
 
     def _make_gothic_hud_frame(self):
-        """Crisp native 1920x1080 medieval bronze-and-gold gothic HUD border."""
+        """Crisp native 1920x1080 medieval bronze-and-gold gothic HUD border (no glowing yellow diamond)."""
         frame = pygame.Surface((width, height), pygame.SRCALPHA)
         top_h = HUD_HEIGHT
         bot_y = height - FOOTER_HEIGHT
@@ -1310,9 +1449,9 @@ class MoonlitRidgeMap:
             node_col = (255, 244, 196)
         else:
             line_col = (
-                int(98 + 90 * ratio),
-                int(142 + 76 * ratio),
-                int(224 + 24 * ratio),
+                int(70 + 90 * ratio),
+                int(105 + 76 * ratio),
+                int(170 + 60 * ratio),
             )
             node_col = (224, 242, 255)
 
@@ -1436,7 +1575,7 @@ class MoonlitRidgeMap:
         self._draw_smoke_and_flames(surface, t, dt)
 
     def draw_perch_hints(self, surface, mouse_pos, t, can_afford=True):
-        """Only shows a clean subtle range preview when hovering an empty perch."""
+        """Only shows a clean subtle range preview when hovering an empty perch (no idle glowing logos)."""
         mx, my = mouse_pos
         hovered = self.find_perch(mx, my)
         if hovered is None:
@@ -1482,6 +1621,8 @@ class MoonlitRidgeMap:
             col = (255, int(112 + 95 * b), int(28 + 42 * b))
             pygame.draw.circle(surface, col, (int(p[0]), int(p[1])), 1 + int(p[4] * b))
 
+        surface.blit(self.hud_frame, (0, 0))
+
 
 # ------------------------------------------------------------
 # GAMEPLAY SYSTEMS
@@ -1526,6 +1667,8 @@ class Enemy:
         self.kind = kind
         self.frames = sprite_frames
         self.lane = game_map.pick_lane(wave)
+        if kind == "Titan":
+            self.lane = 0
         self.x = -36.0
         self.radius = stats["radius"]
         self.foot_y = game_map.get_lane_y(self.lane, self.x)
@@ -1536,8 +1679,14 @@ class Enemy:
         self.damage = stats["damage"] + max(0, wave - 1)
         self.reward = stats["reward"] + wave
         self.anim = random.uniform(0, 6.28)
+        self.burn_time = 0.0
+        self.burn_dps = 0.0
 
     def update(self, dt, base, game_map):
+        if self.burn_time > 0:
+            self.burn_time -= dt
+            self.health -= self.burn_dps * dt
+
         target_x = base.rect.left
         if self.x < target_x:
             self.x = min(target_x, self.x + self.speed * dt)
@@ -1556,6 +1705,12 @@ class Enemy:
         rect = frame.get_rect(midbottom=(int(self.x), int(self.foot_y) + 2))
         surface.blit(frame, rect)
 
+        if self.burn_time > 0:
+            for _ in range(5):
+                fx = int(self.x) + random.randint(-self.radius, self.radius)
+                fy = int(self.foot_y) - random.randint(8, self.radius * 2)
+                pygame.draw.circle(surface, (255, random.randint(90, 200), 30), (fx, fy), random.randint(2, 4))
+
         if self.health < self.max_health:
             bw = self.radius * 2 + 8
             bar = pygame.Rect(int(self.x) - bw // 2, rect.top - 8, bw, 5)
@@ -1569,7 +1724,9 @@ class Enemy:
 class Arrow:
     SPEED = 580
 
-    def __init__(self, x, y, target, damage):
+    def __init__(self, x, y, target, damage, fire=False, critical=False):
+        self.fire = fire
+        self.critical = critical
         self.x = float(x)
         self.y = float(y)
         self.target = target
@@ -1589,6 +1746,9 @@ class Arrow:
 
         if dist <= self.SPEED * dt + self.target.radius:
             self.target.health -= self.damage
+            if self.fire:
+                self.target.burn_time = 3.0
+                self.target.burn_dps = max(self.target.burn_dps, self.damage * 0.4)
             self.alive = False
         elif dist > 0:
             step = self.SPEED * dt
@@ -1602,8 +1762,9 @@ class Arrow:
         tip = (int(self.x + ca * 11), int(self.y + sa * 11))
 
         pygame.draw.aaline(surface, (115, 118, 128), streak_start, tail)
-        pygame.draw.line(surface, (218, 198, 158), tail, tip, 3)
-        pygame.draw.circle(surface, WHITE, tip, 2)
+        shaft = (255, 130, 30) if self.fire else (218, 198, 158)
+        pygame.draw.line(surface, shaft, tail, tip, 5 if self.critical else 3)
+        pygame.draw.circle(surface, GOLD if self.critical else WHITE, tip, 5 if self.critical else 2)
 
 
 class Archer:
@@ -1619,6 +1780,27 @@ class Archer:
         self.cooldown = 0.85
         self.timer = 0.15
         self.facing_left = True
+        self.max_health = 100
+        self.health = self.max_health
+
+    def take_damage(self, amount):
+        self.health = max(0, self.health - amount)
+
+    def is_dead(self):
+        return self.health <= 0
+
+    def is_in_reach(self, enemy):
+        close_x = abs(enemy.x - self.x) <= enemy.radius + 45
+        close_y = abs(enemy.foot_y - self.foot_y) <= 200
+        return close_x and close_y
+
+    def draw_health_bar(self, surface):
+        bar = pygame.Rect(self.x - 25, self.foot_y - 90, 50, 6)
+        pygame.draw.rect(surface, (20, 18, 22), bar)
+        fill = bar.copy()
+        fill.width = int(bar.width * self.health / self.max_health)
+        pygame.draw.rect(surface, GREEN if self.health > self.max_health * 0.4 else RED, fill)
+        pygame.draw.rect(surface, HUD_BRONZE, bar, 1)
 
     @property
     def upgrade_cost(self):
@@ -1631,6 +1813,8 @@ class Archer:
         self.damage = round(self.damage * 1.25)
         self.range += 22
         self.cooldown = max(0.30, self.cooldown * 0.90)
+        self.max_health += 25
+        self.health = self.max_health      # upgrading also fully heals
 
     def update(self, dt, enemies, arrows):
         self.timer -= dt
@@ -1649,8 +1833,19 @@ class Archer:
         if target is not None:
             self.facing_left = target.x <= self.x
             muzzle_x = self.x - 18 if self.facing_left else self.x + 18
-            arrows.append(Arrow(muzzle_x, self.y - 4, target, self.damage))
-            play_sound(arrow_sound)
+            targets = [target]
+            if self.level >= 4:      # double shot
+                others = [e for e in enemies
+                          if e is not target and distance(self.x, self.y, e.x, e.y) <= self.range]
+                if others:
+                    targets.append(min(others, key=lambda e: distance(self.x, self.y, e.x, e.y)))
+
+            for victim in targets:
+                critical = self.level >= 2 and random.random() < 0.2
+                damage = self.damage * 2 if critical else self.damage
+                arrows.append(Arrow(muzzle_x, self.y - 4, victim, damage,
+                                    fire=self.level >= 3, critical=critical))
+            play_sound("arrow")
             self.timer = self.cooldown
 
     def draw(self, surface, font, selected=False):
@@ -1682,13 +1877,22 @@ class Game:
         self.archer_sprites = make_archer_sprites()
         self.enemy_sprites = make_enemy_sprites()
         self.map = MoonlitRidgeMap()
-        self.game_surface = pygame.Surface((width, height))
+
+        # Red screen-edge glow used by the boss warning
+        self.vignette = pygame.Surface((width, height), pygame.SRCALPHA)
+        for i in range(40):
+            a = int(150 * (1 - i / 40) ** 2)
+            pygame.draw.rect(self.vignette, (200, 20, 20, a),
+                             (i * 8, i * 6, width - i * 16, height - i * 12), 8)
+
         self.reset()
 
     def reset(self):
+        self.warning_timer = 0.0
+        self.warned_wave = 0
+        self.shake = 0.0
         self.state = "playing"
         self.base = Base()
-        self.shake = 0.0
         self.map.reset_perches()
         self.enemies = []
         self.archers = []
@@ -1711,10 +1915,22 @@ class Game:
         self.message_timer = 2.4
 
     def start_wave(self):
-        if self.wave_active or self.state != "playing":
+        if self.wave_active or self.state != "playing" or self.warning_timer > 0:
             return
+
+        upcoming = self.wave + 1
+
+        if upcoming in BOSS_WAVES and self.warned_wave != upcoming:
+            self.warned_wave = upcoming
+            self.warning_timer = BOSS_WARNING_TIME
+            self.shake = 0.8
+            play_sound("horn")
+            return
+
         self.wave += 1
         self.wave_active = True
+        play_sound("horn")
+
         count = 4 + 2 * self.wave
         kinds = ["Shadows"]
         weights = [15]
@@ -1722,12 +1938,22 @@ class Game:
         if self.wave >= 2:
             kinds.append("Konni")
             weights.append(4)
+
         if self.wave >= 3:
             kinds.append("Kortac")
             weights.append(2 + self.wave // 3)
 
-        self.spawn_queue = random.choices(kinds, weights=weights, k=count)
+        self.spawn_queue = random.choices(
+            kinds,
+            weights=weights,
+            k=count
+        )
+
+        if self.wave in BOSS_WAVES:
+            self.spawn_queue.append("Titan")
+
         self.spawn_timer = 0.0
+
         if self.wave == 2:
             self.say("WAVE 2 INCOMING  —  HOSTILES BREACHING LOWER ARCHES")
         else:
@@ -1742,15 +1968,35 @@ class Game:
 
         if self.spawn_queue:
             self.spawn_timer -= dt
+
             if self.spawn_timer <= 0:
                 kind = self.spawn_queue.pop(0)
-                self.enemies.append(Enemy(kind, self.wave, self.map, self.enemy_sprites[kind]))
-                self.spawn_timer = max(0.38, 1.25 - 0.045 * self.wave)
+
+                self.enemies.append(
+                    Enemy(
+                        kind,
+                        self.wave,
+                        self.map,
+                        self.enemy_sprites[kind]
+                    )
+                )
+
+                if kind == "Titan":
+                    self.say("THE TITAN HAS ENTERED THE VALLEY")
+                    self.shake = 1.0
+                    play_sound("roar")
+
+                self.spawn_timer = max(
+                    0.38,
+                    1.25 - 0.045 * self.wave
+                )
 
         elif not self.enemies:
             self.wave_active = False
+
             bonus = 20 + 5 * self.wave
             self.funds += bonus
+
             self.countdown = INTERMISSION_TIME
             self.say(f"WAVE {self.wave} CLEARED  +{bonus} FUNDS")
 
@@ -1758,13 +2004,28 @@ class Game:
         survivors = []
         for enemy in self.enemies:
             if enemy.is_dead():
-                play_sound(explosion_sound)
                 self.funds += enemy.reward
                 self.kills += 1
                 self.killstreak += 1
+                if enemy.kind == "Titan":
+                    self.say(f"THE TITAN IS SLAIN  +{enemy.reward} FUNDS")
+                    self.flash = 0.24
+                    self.shake = 0.5
             else:
                 survivors.append(enemy)
         self.enemies = survivors
+
+    def remove_dead_archers(self):
+        for archer in self.archers:
+            if archer.is_dead():
+                if self.selected is archer:
+                    self.selected = None
+                for perch in self.map.perches:
+                    if perch.occupied_by is archer:
+                        perch.occupied_by = None
+                self.say("AN ARCHER HAS FALLEN")
+                play_sound("scream")
+        self.archers = [a for a in self.archers if not a.is_dead()]
 
     def use_volley(self):
         if self.killstreak < KILLSTREAK_NEEDED:
@@ -1776,9 +2037,9 @@ class Game:
 
         self.collect_dead_enemies()
         self.killstreak = 0
-        self.flash = 0.45
-        self.shake = 25.0
+        self.flash = 0.24
         self.say("DIVINE VOLLEY RELEASED")
+        play_sound("volley")
 
     def handle_click(self, pos):
         x, y = pos
@@ -1833,8 +2094,7 @@ class Game:
 
     def handle_event(self, event):
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-            if self.state == "playing":
-                self.handle_click(event.pos)
+            self.handle_click(event.pos)
 
         elif event.type == pygame.KEYDOWN:
             if event.key == pygame.K_p and self.state in ("playing", "paused"):
@@ -1855,7 +2115,17 @@ class Game:
         if self.flash > 0:
             self.flash = max(0, self.flash - dt)
 
+        if self.shake > 0:
+            self.shake = max(0, self.shake - dt)
+
         if self.state != "playing":
+            return
+
+        if self.warning_timer > 0:
+            self.warning_timer -= dt
+            if self.warning_timer <= 0:
+                self.warning_timer = 0
+                self.start_wave()
             return
 
         self.update_waves(dt)
@@ -1863,14 +2133,22 @@ class Game:
         survivors = []
         for enemy in self.enemies:
             enemy.update(dt, self.base, self.map)
-            if enemy.reached_base(self.base):
-                self.shake = 15.0
+            if enemy.reached_base(self.base) and not enemy.is_dead():
                 self.base.take_damage(enemy.damage)
+                play_sound("thud")
                 self.killstreak = 0
                 self.say(f"FORTRESS HIT  -{enemy.damage} HP")
             else:
                 survivors.append(enemy)
         self.enemies = survivors
+
+        # Enemies attack archers they pass close to
+        for archer in self.archers:
+            for enemy in self.enemies:
+                if archer.is_in_reach(enemy):
+                    archer.take_damage(enemy.damage * 0.7 * dt)
+
+        self.remove_dead_archers()
 
         for archer in self.archers:
             archer.update(dt, self.enemies, self.arrows)
@@ -1884,6 +2162,16 @@ class Game:
         if self.base.is_destroyed():
             self.state = "game over"
             self.say("THE FORTRESS HAS FALLEN")
+            self.shake = 2.0
+            play_sound("collapse")
+
+    def apply_shake(self, surface):
+        if self.shake <= 0 or self.state == "paused":
+            return
+        strength = int(min(self.shake, 2.0) * 16) + 1
+        frame = surface.copy()
+        surface.fill((0, 0, 0))
+        surface.blit(frame, (random.randint(-strength, strength), random.randint(-strength, strength)))
 
     def draw_text_center(self, surface, text, font, color, y):
         shadow = font.render(text, True, (8, 8, 12))
@@ -1891,6 +2179,35 @@ class Game:
         rect = rendered.get_rect(center=(width // 2, y))
         surface.blit(shadow, (rect.x + 2, rect.y + 2))
         surface.blit(rendered, rect)
+
+    def draw_boss_ui(self, surface, t):
+        # Warning sequence
+        if self.warning_timer > 0:
+            pulse = 0.5 + 0.5 * math.sin(t * 9)
+            vig = self.vignette.copy()
+            vig.set_alpha(int(110 + 145 * pulse))
+            surface.blit(vig, (0, 0))
+
+            if int(t * 4) % 2 == 0:
+                self.draw_text_center(surface, "WARNING", self.big_font, RED, height // 2 - 70)
+            self.draw_text_center(surface, "A TITAN APPROACHES THE RIDGE",
+                                  self.hud_font, PARCHMENT, height // 2 - 10)
+            self.draw_text_center(surface, f"BRACE FOR IMPACT  {math.ceil(self.warning_timer)}",
+                                  self.banner_font, GOLD, height // 2 + 35)
+
+        # Boss health bar
+        for e in self.enemies:
+            if e.kind == "Titan":
+                bw, bh = 700, 18
+                bar = pygame.Rect(width // 2 - bw // 2, HUD_HEIGHT + 100, bw, bh)
+                pygame.draw.rect(surface, (18, 16, 20), bar)
+                fill = bar.copy()
+                fill.width = max(0, int(bw * e.health / e.max_health))
+                pygame.draw.rect(surface, RED, fill)
+                pygame.draw.rect(surface, HUD_GOLD, bar, 2)
+                self.draw_text_center(surface, "THE TITAN", self.banner_font, PARCHMENT,
+                                      bar.top - 16)
+                break  
 
     def draw_hud(self, surface):
         y_mid = HUD_HEIGHT // 2
@@ -1938,7 +2255,7 @@ class Game:
             a = self.selected
             tag = f" [{a.perch_label}]" if a.perch_label else ""
             cost = a.upgrade_cost if a.level < MAX_ARCHER_LEVEL else "MAX"
-            info = (f"ARCHER LV.{a.level}{tag}   DAMAGE {a.damage}   RANGE {a.range}   "
+            info = (f"ARCHER LV.{a.level}{tag}   HP {math.ceil(a.health)}/{a.max_health}   DAMAGE {a.damage}   RANGE {a.range}   "
                     f"|   U: UPGRADE ({cost})")
         else:
             info = ("CLICK PERCH, BRIDGE, OR VALLEY TO DEPLOY ARCHER (50)   |   "
@@ -1955,43 +2272,29 @@ class Game:
 
     def draw(self, surface, t, dt):
         hp_ratio = self.base.health / self.base.max_health
-        offset_x = 0
-        offset_y = 0
-
-        if self.shake > 0:
-            shake_int = int(self.shake)
-            if shake_int > 0:
-                offset_x = random.randint(-shake_int, shake_int)
-                offset_y = random.randint(-shake_int, shake_int)
-            self.shake *= 0.85
-            if self.shake < 0.5:
-                self.shake = 0.0
-
-        game_surface = self.game_surface
-        self.map.draw_backdrop(game_surface, t, dt, self.killstreak, KILLSTREAK_NEEDED, hp_ratio, self.wave_active)
+        self.map.draw_backdrop(surface, t, dt, self.killstreak, KILLSTREAK_NEEDED, hp_ratio, self.wave_active)
 
         if self.state == "playing":
-            self.map.draw_perch_hints(game_surface, pygame.mouse.get_pos(), t, self.funds >= ARCHER_COST)
+            self.map.draw_perch_hints(surface, pygame.mouse.get_pos(), t, self.funds >= ARCHER_COST)
 
-        self.base.draw_health_bar(game_surface)
+        # Bats freeze while the game is paused or over
+        draw_bats(surface, t, dt if self.state == "playing" else 0)
+        self.base.draw_health_bar(surface)
         for archer in self.archers:
-            archer.draw(game_surface, self.footer_font, archer is self.selected)
+            archer.draw(surface, self.footer_font, archer is self.selected)
+            archer.draw_health_bar(surface)
         for enemy in self.enemies:
-            enemy.draw(game_surface)
+            enemy.draw(surface)
         for arrow in self.arrows:
-            arrow.draw(game_surface)
+            arrow.draw(surface)
 
-        self.map.draw_foreground(game_surface, t, dt, self.wave_active, self.flash)
-
-        surface.fill(bg_color)
-        surface.blit(game_surface, (offset_x, offset_y))
-        surface.blit(self.map.hud_frame, (0, 0))
+        self.map.draw_foreground(surface, t, dt, self.wave_active, self.flash)
         self.draw_hud(surface)
+        self.draw_boss_ui(surface, t)
 
         if self.flash > 0:
             overlay = pygame.Surface((width, height), pygame.SRCALPHA)
-            alpha = min(255, int(80 * self.flash / 0.24))
-            overlay.fill((255, 230, 165, alpha))
+            overlay.fill((255, 230, 165, int(80 * self.flash / 0.24)))
             surface.blit(overlay, (0, 0))
 
         if self.state == "paused":
@@ -2006,6 +2309,8 @@ class Game:
                                   self.banner_font, PARCHMENT, height // 2 + 24)
             self.draw_text_center(surface, "PRESS R TO RESTART  |  ESC FOR MENU",
                                   self.banner_font, GOLD, height // 2 + 68)
+
+        self.apply_shake(surface)
 
     def dim_screen(self, surface):
         overlay = pygame.Surface((width, height), pygame.SRCALPHA)
@@ -2056,6 +2361,9 @@ max_zoom = 25
 fade = 0
 game = Game()
 
+scare_timer = 6.0
+muted = False
+
 running = True
 while running:
     dt = min(clock.tick(60) / 1000.0, 0.05)
@@ -2065,6 +2373,9 @@ while running:
         if event.type == pygame.QUIT:
             running = False
             continue
+
+        if event.type == pygame.KEYDOWN and event.key == pygame.K_m and pygame.mixer.get_init():
+            muted = not muted
 
         if state == "game":
             if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
@@ -2091,8 +2402,7 @@ while running:
         elif state == "menu":
             if event.type == pygame.MOUSEMOTION:
                 for i, item in enumerate(items):
-                    if item.rect.collidepoint(event.pos) and selected != i:
-                        play_sound(click_sound)
+                    if item.rect.collidepoint(event.pos):
                         selected = i
             elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                 for item in items:
@@ -2101,10 +2411,8 @@ while running:
             elif event.type == pygame.KEYDOWN:
                 if event.key in (pygame.K_UP, pygame.K_w):
                     selected = (selected - 1) % len(items)
-                    play_sound(click_sound)
                 elif event.key in (pygame.K_DOWN, pygame.K_s):
                     selected = (selected + 1) % len(items)
-                    play_sound(click_sound)
                 elif event.key in (pygame.K_RETURN, pygame.K_SPACE):
                     choice = items[selected].text
 
@@ -2123,6 +2431,12 @@ while running:
         running = False
 
     t = pygame.time.get_ticks() / 1000.0
+
+    scare_timer -= dt
+    if scare_timer <= 0:
+        if not muted:
+            play_sound(random.choice(("howl", "screech")))
+        scare_timer = random.uniform(7, 15)
 
     if state == "intro":
         eye.update(11 * math.sin(t * 0.6) + 4 * math.sin(t * 1.7),
@@ -2224,6 +2538,11 @@ while running:
         screen.blit(message, (84, 330))
         hint = tiny_font.render("PRESS ANY KEY OR CLICK TO RETURN", True, GOLD)
         screen.blit(hint, (84, 390))
+
+    if muted:
+        pygame.mixer.pause()
+    elif pygame.mixer.get_init():
+        pygame.mixer.unpause()
 
     pygame.display.flip()
 
