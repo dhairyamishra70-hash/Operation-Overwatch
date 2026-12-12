@@ -1,8 +1,1 @@
-# Operation-Overwatch
-Operation: Overwatch, a top-down tower defense game inspired by mythological military combat.
-<br>
-Strategically deploy automated archers and devastating killstreaks to hold the perimeter against escalating waves of enemy combatants. 
-<br>
-Manage your tactical funds carefully to upgrade your defenses and ensure your sector survives the relentless siege.
-<hr>
-
+[![Architecture diagram](https://gitdiagram.com/diagram-badge.svg)](https://gitdiagram.com/dhairyamishra70-hash/operation-overwatch?utm_source=readme&utm_medium=badge)
